@@ -16,7 +16,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -495,5 +495,20 @@ async def async_setup_entry(
             entities.append(
                 NanogptDailyTokensSensor(coordinator, provider=PROVIDER_NANOGPT, kind=KIND_NANOGPT_DAILY, suggested_object_id="daily_tokens_used")
             )
+        else:
+            # A subscription can gain a daily quota later (plan change) — add the
+            # sensor the moment the API first reports one. HA's entity registry
+            # dedupes by unique_id, so a late addition is idempotent.
+            @callback
+            def _maybe_add_daily() -> None:
+                data = (coordinator.data or {}).get(PROVIDER_NANOGPT, {}).get(DATA_USAGE)
+                if nanogpt_has_daily_limit(data):
+                    async_add_entities(
+                        [NanogptDailyTokensSensor(coordinator, provider=PROVIDER_NANOGPT, kind=KIND_NANOGPT_DAILY, suggested_object_id="daily_tokens_used")]
+                    )
+                    _maybe_add_daily.unsub()
+
+            _maybe_add_daily.unsub = coordinator.async_add_listener(_maybe_add_daily)
+            entry.async_on_unload(_maybe_add_daily.unsub)
 
     async_add_entities(entities)

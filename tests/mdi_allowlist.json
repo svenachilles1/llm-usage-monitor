@@ -1,0 +1,16 @@
+{
+  "_verified_against": "@mdi/svg@7.4.47 (jsdelivr flat listing, 28.11.2026)",
+  "alert-circle-outline": true,
+  "atom": true,
+  "calendar-today": true,
+  "calendar-week": true,
+  "card-account-details-outline": true,
+  "cash": true,
+  "chart-bell-curve": true,
+  "chart-donut": true,
+  "counter": true,
+  "currency-usd": true,
+  "robot-outline": true,
+  "speedometer-slow": true,
+  "timer-sand": true
+}

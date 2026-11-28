@@ -77,6 +77,8 @@ Deine API-Keys werden wie Zugangsdaten behandelt, denn genau das sind sie:
 
 Das Abfrage-Intervall lässt sich im **Konfigurieren**-Menü (Optionen) der Integration ändern — Standard sind 300 Sekunden. Ollama erlaubt 10 Anfragen pro Minute, NanoGPT 60 pro API-Key — sogar 60-Sekunden-Polling ist sicher.
 
+**Key-Rotation ohne Neu-Einrichtung:** Wenn ein Anbieter deinen API-Key ablehnt, startet die Integration automatisch den Re-Authentifizierungs-Flow von Home Assistant. Ersetze den Key dort — deine Entitäten behalten ihre IDs, kein Löschen und Neuanlegen nötig.
+
 ## Karten-Setup
 
 Füge eine manuelle Karte zum Dashboard hinzu und wähle **LLM Usage Card** (Typ: `llm-usage-card`) — sie findet ihre Sensoren automatisch. Optionale Einstellungen:

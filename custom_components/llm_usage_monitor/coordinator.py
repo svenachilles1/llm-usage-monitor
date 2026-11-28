@@ -13,9 +13,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import (
@@ -52,8 +52,6 @@ class LLMUsageCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
-        self.ollama_key: str | None = entry.data.get(CONF_OLLAMA_API_KEY) or None
-        self.nanogpt_key: str | None = entry.data.get(CONF_NANOGPT_API_KEY) or None
 
         interval = int(entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL))
         interval = max(60, min(86400, interval))
@@ -70,6 +68,16 @@ class LLMUsageCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         interval = int(self.entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL))
         interval = max(60, min(86400, interval))
         self.update_interval = timedelta(seconds=interval)
+
+    # Keys are read live from the entry so a re-authentication (key rotation)
+    # takes effect on the next poll without recreating the coordinator or entities.
+    @property
+    def ollama_key(self) -> str | None:
+        return self.entry.data.get(CONF_OLLAMA_API_KEY) or None
+
+    @property
+    def nanogpt_key(self) -> str | None:
+        return self.entry.data.get(CONF_NANOGPT_API_KEY) or None
 
     async def _async_update_data(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -89,26 +97,31 @@ class LLMUsageCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         now = datetime.now(timezone.utc).isoformat()
 
-        tasks: dict[str, Any] = {}
-        async with aiohttp.ClientSession() as session:
-            if self.ollama_key:
-                client = OllamaClient(self.ollama_key)
-                tasks["ollama"] = asyncio.gather(
-                    client.get_balance(session),
-                    client.get_usage(session, range_="24h"),
-                    client.get_usage(session, range_="7d", group_by_model=True),
-                    return_exceptions=True,
-                )
-            if self.nanogpt_key:
-                nclient = NanoGptClient(self.nanogpt_key)
-                tasks["nanogpt"] = nclient.get_subscription_usage(session)
+        # Shared HA session: keep-alive + connection pooling instead of a fresh
+        # TCP/TLS handshake on every poll interval.
+        session = async_get_clientsession(self.hass)
+        ollama_key = self.ollama_key
+        nanogpt_key = self.nanogpt_key
 
-            results = await asyncio.gather(*tasks.values(), return_exceptions=True) if tasks else []
+        tasks: dict[str, Any] = {}
+        if ollama_key:
+            client = OllamaClient(ollama_key)
+            tasks["ollama"] = asyncio.gather(
+                client.get_balance(session),
+                client.get_usage(session, range_="24h"),
+                client.get_usage(session, range_="7d", group_by_model=True),
+                return_exceptions=True,
+            )
+        if nanogpt_key:
+            nclient = NanoGptClient(nanogpt_key)
+            tasks["nanogpt"] = nclient.get_subscription_usage(session)
+
+        results = await asyncio.gather(*tasks.values(), return_exceptions=True) if tasks else []
 
         by_name: dict[str, Any] = dict(zip(tasks.keys(), results))
         ollama_results = by_name.get("ollama")
 
-        if self.ollama_key and isinstance(ollama_results, (list, tuple)):
+        if ollama_key and isinstance(ollama_results, (list, tuple)):
             balance, usage_24h, usage_7d = ollama_results
             ok_parts: list[Any] = []
             err: str | None = None
@@ -116,6 +129,8 @@ class LLMUsageCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if isinstance(part, BaseException):
                     err = _friendly_error(part)
                     _LOGGER.warning("Ollama update failed: %s", err)
+                    if isinstance(part, InvalidAuthError):
+                        self._trigger_reauth()
                 else:
                     ok_parts.append(part)
             if ok_parts:
@@ -130,16 +145,29 @@ class LLMUsageCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 data[DATA_OLLAMA][DATA_USAGE_7D] = usage_7d
 
         nanogpt_result = by_name.get("nanogpt")
-        if self.nanogpt_key:
+        if nanogpt_key:
             if isinstance(nanogpt_result, BaseException):
                 err = _friendly_error(nanogpt_result)
                 _LOGGER.warning("NanoGPT update failed: %s", err)
                 data[DATA_NANOGPT][DATA_ERROR] = err
+                if isinstance(nanogpt_result, InvalidAuthError):
+                    self._trigger_reauth()
             elif isinstance(nanogpt_result, dict):
                 data[DATA_NANOGPT][DATA_USAGE] = nanogpt_result
                 data[DATA_NANOGPT][DATA_LAST_SYNC] = now
 
         return data
+
+    def _trigger_reauth(self) -> None:
+        """Start HA's re-authentication flow when a provider rejects the key.
+
+        async_start_reauth is a no-op when a reauth flow for this entry is
+        already running, so this is safe to call on every failed poll.
+        """
+        try:
+            self.entry.async_start_reauth(self.hass)
+        except Exception:  # noqa: BLE001 — never break a poll because of the flow plumbing
+            _LOGGER.debug("Could not start reauth flow", exc_info=True)
 
 
 def _friendly_error(exc: BaseException) -> str:

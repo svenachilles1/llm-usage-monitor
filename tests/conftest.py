@@ -84,7 +84,11 @@ if "homeassistant" not in sys.modules:  # pragma: no cover
         "ConfigEntry", (), {}
     )
     ce_mod = sys.modules["homeassistant.config_entries"]
-    ce_mod.ConfigFlow = type("ConfigFlow", (), {})
+    # ConfigFlow accepts the `domain=` class keyword in real HA — make the stub
+    # accept it too, so config_flow.py stays importable in bare environments.
+    ce_mod.ConfigFlow = type("ConfigFlow", (), {
+        "__init_subclass__": classmethod(lambda cls, **kwargs: None),
+    })
     ce_mod.OptionsFlow = type("OptionsFlow", (), {})
 
     core_mod = _ensure_module("homeassistant.core")
@@ -112,6 +116,10 @@ if "homeassistant" not in sys.modules:  # pragma: no cover
 
     ent_mod.EntityCategory = _EntityCategory
     ha_helpers.entity = ent_mod
+
+    aiohttp_client_mod = _ensure_module("homeassistant.helpers.aiohttp_client")
+    aiohttp_client_mod.async_get_clientsession = lambda hass: None
+    ha_helpers.aiohttp_client = aiohttp_client_mod
 
     uc_mod = _ensure_module("homeassistant.helpers.update_coordinator")
     uc_mod.DataUpdateCoordinator = _SubscriptableType("DataUpdateCoordinator", (), {})

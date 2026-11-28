@@ -77,6 +77,8 @@ Your API keys are treated as credentials, because they are:
 
 The poll interval can be changed in the integration's **Configure** (options) menu — default is 300 seconds. Ollama allows 10 requests per minute and NanoGPT 60 per API key, so even 60-second polling is safe.
 
+**Key rotation without re-setup:** when a provider rejects your API key, the integration automatically starts Home Assistant's re-authentication flow. Replace the key there — your entities keep their IDs, no delete-and-recreate needed.
+
 ## Card setup
 
 Add a manual card to your dashboard and choose **LLM Usage Card** (type: `llm-usage-card`) — it finds its sensors automatically. Optional settings:

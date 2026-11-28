@@ -233,6 +233,29 @@ test("structure: refs are captured once and cleaned up after build", () => {
   assertTrue(!src.includes("content.innerHTML = `\n          <div class=\"header\">` + body"), "no full innerHTML rebuild on value path");
 });
 
+// ------------------------------ v1.0.7: visibility guard + copies sync --
+test("copies: root and integration card files are identical", () => {
+  const a = fs.readFileSync(path.join(__dirname, "..", "llm-usage-card.js"), "utf8");
+  const b = fs.readFileSync(path.join(__dirname, "..", "custom_components", "llm_usage_monitor", "llm-usage-card.js"), "utf8");
+  assertEq(a, b, "both card copies must be byte-identical");
+});
+
+test("structure: background tabs skip ticks and catch up on visibility", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "custom_components", "llm_usage_monitor", "llm-usage-card.js"), "utf8");
+  const guards = (src.match(/if \(!document\.hidden\)/g) || []).length;
+  assertTrue(guards >= 2, `timer + visibility listener both guard on document.hidden (found ${guards})`);
+  assertTrue(src.includes('"visibilitychange"'), "visibilitychange listener registered");
+  assertTrue(src.includes("document.removeEventListener"), "listener cleaned up on disconnect");
+});
+
+test("format: sparkline bucket time renders in local time, garbage tolerated", () => {
+  const out = logic.llmUsageFmtBucketTime("2026-11-28T06:00:00Z");
+  assertTrue(/\d/.test(out) && out.includes(":"), `valid ISO -> local datetime string, got ${out}`);
+  assertEq(logic.llmUsageFmtBucketTime(null), "", "null -> empty string");
+  const raw = logic.llmUsageFmtBucketTime("garbage");
+  assertEq(raw, "garbage", "unparseable value falls through unchanged");
+});
+
 // -------------------------------------------------------------------- report --
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

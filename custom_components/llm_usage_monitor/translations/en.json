@@ -7,6 +7,13 @@
           "ollama_api_key": "Ollama API key (optional)",
           "nanogpt_api_key": "NanoGPT API key (optional)"
         }
+      },
+      "reauth_confirm": {
+        "description": "An API key was rejected. Enter the current keys — your entities keep their IDs.",
+        "data": {
+          "ollama_api_key": "Ollama API key",
+          "nanogpt_api_key": "NanoGPT API key"
+        }
       }
     },
     "error": {
@@ -16,7 +23,8 @@
       "invalid_nanogpt_key": "The NanoGPT API key was rejected. Check it at nano-gpt.com under Settings."
     },
     "abort": {
-      "already_configured": "This key combination is already configured."
+      "already_configured": "This key combination is already configured.",
+      "reauth_successful": "Authentication successful — the integration now uses the new keys."
     }
   },
   "options": {

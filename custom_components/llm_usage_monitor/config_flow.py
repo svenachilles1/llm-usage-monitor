@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import Any
+from typing import Any, Mapping
 
 import aiohttp
 import voluptuous as vol
@@ -124,6 +124,48 @@ class LlmUsageMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Optional(CONF_NANOGPT_API_KEY): str,
                 }
             ),
+            errors=errors,
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
+        """Start re-authentication when a provider rejects the API key."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Replace the keys on the EXISTING entry — entity IDs survive a key rotation."""
+        errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+
+        if user_input is not None:
+            ollama_key = str(user_input.get(CONF_OLLAMA_API_KEY) or "").strip()
+            nanogpt_key = str(user_input.get(CONF_NANOGPT_API_KEY) or "").strip()
+            if not ollama_key and not nanogpt_key:
+                errors["base"] = "no_key"
+            else:
+                errors = await _validate_keys(self.hass, ollama_key, nanogpt_key)
+                if not errors:
+                    data = {
+                        CONF_OLLAMA_API_KEY: ollama_key,
+                        CONF_NANOGPT_API_KEY: nanogpt_key,
+                    }
+                    self.hass.config_entries.async_update_entry(reauth_entry, data=data)
+                    return self.async_abort(reason="reauth_successful")
+
+        old_ollama = str(reauth_entry.data.get(CONF_OLLAMA_API_KEY) or "")
+        old_nanogpt = str(reauth_entry.data.get(CONF_NANOGPT_API_KEY) or "")
+        schema: dict[Any, Any] = {}
+        if old_ollama:
+            schema[vol.Required(CONF_OLLAMA_API_KEY, default=old_ollama)] = str
+        else:
+            schema[vol.Optional(CONF_OLLAMA_API_KEY)] = str
+        if old_nanogpt:
+            schema[vol.Required(CONF_NANOGPT_API_KEY, default=old_nanogpt)] = str
+        else:
+            schema[vol.Optional(CONF_NANOGPT_API_KEY)] = str
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema(schema),
             errors=errors,
         )
 

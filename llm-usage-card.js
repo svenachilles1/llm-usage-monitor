@@ -19,7 +19,7 @@
  * destroyed the tile under the pointer and pulsed its border/shadow).
  */
 
-const LLM_USAGE_VERSION = "1.0.6";
+const LLM_USAGE_VERSION = "1.0.7";
 
 const LLM_USAGE_I18N = {
   de: {
@@ -121,6 +121,14 @@ function llmUsageCountdown(target, t) {
   return `${minutes}m`;
 }
 
+function llmUsageFmtBucketTime(value) {
+  // Sparkline tooltips show the bucket start in the BROWSER's local time —
+  // the raw API value is an ISO-UTC string that means nothing to a user.
+  const d = llmUsageParseTs(value);
+  if (!d) return String(value == null ? "" : value);
+  return d.toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
 function llmUsageFmtTokens(value) {
   const n = Number(value);
   if (!isFinite(n)) return "–";
@@ -198,6 +206,7 @@ class LlmUsageCard extends HTMLElement {
     this._dom = null;
     this._refs = null;
     this._sig = null;
+    this._visListener = null;
   }
 
   setConfig(config) {
@@ -215,9 +224,19 @@ class LlmUsageCard extends HTMLElement {
   }
 
   connectedCallback() {
-    // Keep reset countdowns ticking even between state updates.
+    // Keep reset countdowns ticking even between state updates. Background
+    // tabs skip their ticks (document.hidden) and catch up on the next
+    // visibility change — dashboard tabs left open stop painting in the dark.
     if (!this._timer) {
-      this._timer = setInterval(() => this._render(), 30000);
+      this._timer = setInterval(() => {
+        if (!document.hidden) this._render();
+      }, 30000);
+    }
+    if (!this._visListener) {
+      this._visListener = () => {
+        if (!document.hidden) this._render();
+      };
+      document.addEventListener("visibilitychange", this._visListener);
     }
   }
 
@@ -225,6 +244,10 @@ class LlmUsageCard extends HTMLElement {
     if (this._timer) {
       clearInterval(this._timer);
       this._timer = null;
+    }
+    if (this._visListener) {
+      document.removeEventListener("visibilitychange", this._visListener);
+      this._visListener = null;
     }
   }
 
@@ -434,7 +457,7 @@ class LlmUsageCard extends HTMLElement {
     return buckets.map((b, i) => {
       const v = values[i] == null ? 0 : values[i];
       const h = max > 0 ? Math.round((v / max) * 100) : 0;
-      return `<div class="spark-bar" title="${llmUsageEscAttr(b.from || "")}: ${llmUsageEscAttr(v)}" style="height:${Math.max(h, 2)}%;"></div>`;
+      return `<div class="spark-bar" title="${llmUsageEscAttr(llmUsageFmtBucketTime(b.from))}: ${llmUsageEscAttr(v)}" style="height:${Math.max(h, 2)}%;"></div>`;
     }).join("");
   }
 
@@ -893,6 +916,7 @@ if (typeof module !== "undefined" && module.exports != null) {
     llmUsageEscAttr,
     llmUsageParseTs,
     llmUsageCountdown,
+    llmUsageFmtBucketTime,
     llmUsageFmtTokens,
     llmUsageFmtUsd,
     llmUsageRingColor,
@@ -908,6 +932,7 @@ if (typeof module !== "undefined" && module.exports != null) {
     llmUsageEscAttr,
     llmUsageParseTs,
     llmUsageCountdown,
+    llmUsageFmtBucketTime,
     llmUsageFmtTokens,
     llmUsageFmtUsd,
     llmUsageRingColor,
