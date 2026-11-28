@@ -7,9 +7,19 @@
  * - Works with Ollama only, NanoGPT only, or both — tiles vanish automatically.
  * - The card NEVER holds API keys: it renders sensor data only.
  * - All dynamic values are HTML/attribute-escaped.
+ *
+ * v1.0.6 rendering architecture — "stable tiles":
+ * The card builds its tile SKELETON once per structural signature (which tiles
+ * exist, which blocks are visible, error banners, title). Every regular update
+ * (sensor states, the 30 s countdown timer) only WRITES values into persistent
+ * element references (data-ref) with dirty guards — tile elements are never
+ * replaced while the structure is unchanged. This keeps :hover states, running
+ * transitions and the backdrop-filter layers perfectly stable while the pointer
+ * rests on a tile (v1.0.5 rebuilt `content.innerHTML` on every tick, which
+ * destroyed the tile under the pointer and pulsed its border/shadow).
  */
 
-const LLM_USAGE_VERSION = "1.0.5";
+const LLM_USAGE_VERSION = "1.0.6";
 
 const LLM_USAGE_I18N = {
   de: {
@@ -77,7 +87,7 @@ const LLM_USAGE_I18N = {
 function llmUsageEscHtml(value) {
   return String(value == null ? "" : value)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    .replace(/\"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function llmUsageEscAttr(value) {
@@ -186,6 +196,8 @@ class LlmUsageCard extends HTMLElement {
     this._config = {};
     this._timer = null;
     this._dom = null;
+    this._refs = null;
+    this._sig = null;
   }
 
   setConfig(config) {
@@ -216,46 +228,56 @@ class LlmUsageCard extends HTMLElement {
     }
   }
 
-  _t(key) {
-    const lang = this._hass && this._hass.locale && this._hass.locale.language
-      ? String(this._hass.locale.language).slice(0, 2).toLowerCase()
-      : "en";
-    const table = LLM_USAGE_I18N[lang] || LLM_USAGE_I18N.en;
-    return table[key] || LLM_USAGE_I18N.en[key] || key;
-  }
-
   _num(value) {
     const n = Number(value);
     return isFinite(n) ? n : null;
   }
 
-  _ring(percent, big, small) {
-    const p = percent == null ? null : Math.max(0, Math.min(100, percent));
-    const color = percent >= (this._config.red_threshold || 80)
-      ? "var(--llm-red)"
-      : percent >= (this._config.amber_threshold || 50)
-        ? "var(--llm-amber)"
-        : "var(--llm-green)";
-    const valueHtml = big != null ? llmUsageEscHtml(big) : "–";
-    return `
-      <div class="ring" style="--p:${p == null ? 0 : p};--ring:${color}">
-        <div class="ring-inner">
-          <div class="ring-value">${valueHtml}</div>
-          ${small ? `<div class="ring-sub">${llmUsageEscHtml(small)}</div>` : ""}
-        </div>
-      </div>`;
+  // --- Dirty-guarded value writers: identical values never touch the DOM. ---
+  _txt(refName, text) {
+    const el = this._refs && this._refs[refName];
+    if (!el || el.__lastTxt === text) return;
+    el.__lastTxt = text;
+    el.textContent = text;
   }
 
-  _sparkline(buckets, colorVar) {
-    if (!buckets || !buckets.length) return "";
-    const values = buckets.map((b) => this._num(b.requests != null ? b.requests : b.usd));
-    const max = Math.max.apply(null, values);
-    const bars = buckets.map((b, i) => {
-      const v = values[i] == null ? 0 : values[i];
-      const h = max > 0 ? Math.round((v / max) * 100) : 0;
-      return `<div class="spark-bar" title="${llmUsageEscAttr(b.from || "")}: ${llmUsageEscAttr(v)}" style="height:${Math.max(h, 2)}%;"></div>`;
-    }).join("");
-    return `<div class="sparkline" style="--spark:${colorVar}">${bars}</div>`;
+  _html(refName, html) {
+    const el = this._refs && this._refs[refName];
+    if (!el || el.__lastHtml === html) return;
+    el.__lastHtml = html;
+    el.innerHTML = html;
+  }
+
+  _visible(refName, visible) {
+    const el = this._refs && this._refs[refName];
+    if (!el) return;
+    const want = visible ? "" : "hidden";
+    if (el.getAttribute("hidden") !== want) el.setAttribute("hidden", want);
+  }
+
+  _setRing(refName, percent) {
+    const el = this._refs && this._refs[refName];
+    if (!el) return;
+    const p = percent == null ? 0 : Math.max(0, Math.min(100, percent));
+    const color = llmUsageRingColor(percent, this._config.amber_threshold || 50, this._config.red_threshold || 80);
+    const sig = p + "|" + color;
+    if (el.__lastRing === sig) return;
+    el.__lastRing = sig;
+    el.style.setProperty("--p", String(p));
+    el.style.setProperty("--ring", color);
+  }
+
+  // ---------------------------------------------------------------------
+  // Structure builders — run only when the structural signature changes.
+  // ---------------------------------------------------------------------
+  _ringShell(refBase, subLabel) {
+    return `
+      <div class="ring" data-ref="${refBase}-ring">
+        <div class="ring-inner">
+          <div class="ring-value" data-ref="${refBase}-val">–</div>
+          ${subLabel ? `<div class="ring-sub">${llmUsageEscHtml(subLabel)}</div>` : ""}
+        </div>
+      </div>`;
   }
 
   _errorBanner(t, code) {
@@ -269,95 +291,58 @@ class LlmUsageCard extends HTMLElement {
     return `<div class="banner banner-error"><ha-icon icon="mdi:alert-circle-outline"></ha-icon><span>${llmUsageEscHtml(text)}</span></div>`;
   }
 
-  _ollamaTile(tile, t) {
-    const session = tile.ollama_session;
-    const weekly = tile.ollama_weekly;
-    const credits = tile.ollama_credits;
-    const requests = tile.ollama_requests_24h;
-    const usage7d = tile.ollama_usage_7d;
-
-    const hasLegacy = !!(session && session.state !== "unavailable") || !!(weekly && weekly.state !== "unavailable");
-    const hasCredits = !!(credits && credits.state !== "unavailable");
-
+  _ollamaStructure(T, s) {
+    const planBadge = s.hasLegacy ? T.planLegacy : T.planCredits;
     let rings = "";
-    if (hasLegacy && session) {
-      const p = this._num(session.state);
-      const cd = session.attributes ? llmUsageCountdown(session.attributes.resets_at, t) : null;
+    if (s.sess) {
       rings += `
         <div class="ring-block">
-          ${this._ring(p, p != null ? p + "%" : null, t.session)}
-          <div class="ring-meta">${cd ? `${llmUsageEscHtml(t.resetIn)} <b>${llmUsageEscHtml(cd)}</b>` : ""}</div>
+          ${this._ringShell("o-sess", T.session)}
+          <div class="ring-meta" data-ref="o-sess-meta"></div>
         </div>`;
     }
-    if (hasLegacy && weekly) {
-      const p = this._num(weekly.state);
-      const cd = weekly.attributes ? llmUsageCountdown(weekly.attributes.resets_at, t) : null;
+    if (s.week) {
       rings += `
         <div class="ring-block">
-          ${this._ring(p, p != null ? p + "%" : null, t.weekly)}
-          <div class="ring-meta">${cd ? `${llmUsageEscHtml(t.resetIn)} <b>${llmUsageEscHtml(cd)}</b>` : ""}</div>
+          ${this._ringShell("o-week", T.weekly)}
+          <div class="ring-meta" data-ref="o-week-meta"></div>
         </div>`;
     }
 
     let creditsBlock = "";
-    if (hasCredits && credits) {
-      const a = credits.attributes || {};
-      const bal = this._num(credits.state);
-      const allowance = this._num(a.allowance_usd);
-      const pct = allowance && bal != null && allowance > 0
-        ? Math.max(0, Math.min(100, (1 - bal / allowance) * 100)) : null;
-      const color = llmUsageRingColor(pct, this._config.amber_threshold || 50, this._config.red_threshold || 80);
+    if (s.cred) {
       creditsBlock = `
         <div class="credits">
           <div class="credits-head">
-            <span>${llmUsageEscHtml(t.credits)}</span>
-            <b>${llmUsageEscHtml(llmUsageFmtUsd(bal))}${allowance ? ` <small>/ ${llmUsageEscHtml(llmUsageFmtUsd(allowance))}</small>` : ""}</b>
+            <span>${llmUsageEscHtml(T.credits)}</span>
+            <b data-ref="o-cred-val"></b>
           </div>
-          <div class="bar"><div class="bar-fill" style="width:${pct == null ? 0 : pct}%;background:${color};"></div></div>
-          ${a.period_until ? `<div class="ring-meta">${llmUsageEscHtml(t.periodUntil)}: <b>${llmUsageEscHtml(llmUsageCountdown(a.period_until, t) || "–")}</b></div>` : ""}
+          <div class="bar"><div class="bar-fill" data-ref="o-cred-bar"></div></div>
+          <div class="ring-meta" data-ref="o-cred-period" hidden></div>
         </div>`;
     }
 
-    let statsBlock = "";
-    const purchased = llmUsagePurchasedBalance(credits, weekly);
-    if (purchased != null) {
+    let statsBlock = `
+      <div class="stat-row" data-ref="o-purchased-row" hidden>
+        <div class="stat-label">${llmUsageEscHtml(T.purchasedBalance)}</div>
+        <div class="stat-value" data-ref="o-purchased-val"></div>
+      </div>`;
+    if (s.reqs) {
       statsBlock += `
         <div class="stat-row">
-          <div class="stat-label">${llmUsageEscHtml(t.purchasedBalance)}</div>
-          <div class="stat-value">${llmUsageEscHtml(llmUsageFmtUsd(purchased))}</div>
-        </div>`;
+          <div class="stat-label">${llmUsageEscHtml(T.requests24h)}</div>
+          <div class="stat-value" data-ref="o-req-val"></div>
+        </div>
+        <div class="sparkline" data-ref="o-spark" style="--spark:var(--llm-spark-1)"></div>`;
     }
-    if (requests && requests.state !== "unavailable") {
-      const a = requests.attributes || {};
-      const buckets = Array.isArray(a.buckets) ? a.buckets : [];
-      const usdSuffix = a.usage_usd != null ? " · " + llmUsageEscHtml(llmUsageFmtUsd(a.usage_usd)) : "";
+    if (s.usg7) {
       statsBlock += `
         <div class="stat-row">
-          <div class="stat-label">${llmUsageEscHtml(t.requests24h)}</div>
-          <div class="stat-value">${llmUsageEscHtml(requests.state)} ${llmUsageEscHtml(t.requests)}${usdSuffix}</div>
-        </div>`;
-      statsBlock += this._sparkline(buckets, "var(--llm-spark-1)");
+          <div class="stat-label">${llmUsageEscHtml(T.usage7d)}</div>
+          <div class="stat-value" data-ref="o-usg7-val"></div>
+        </div>
+        <div class="stat-sub" data-ref="o-usg7-models" hidden></div>`;
     }
-    if (usage7d && usage7d.state !== "unavailable") {
-      const a = usage7d.attributes || {};
-      const isUsd = a.unit_of_measurement === "USD";
-      const valueHtml = isUsd
-        ? llmUsageEscHtml(llmUsageFmtUsd(usage7d.state))
-        : llmUsageEscHtml(usage7d.state) + " " + llmUsageEscHtml(t.requests);
-      const models = Array.isArray(a.top_models) ? a.top_models : [];
-      let modelsHtml = "";
-      if (models.length) {
-        modelsHtml = `<div class="stat-sub">${llmUsageEscHtml(t.topModels)}: ` +
-          models.slice(0, 3).map((m) => llmUsageEscHtml(m.model || "?")).join(" · ") + "</div>";
-      }
-      statsBlock += `
-        <div class="stat-row">
-          <div class="stat-label">${llmUsageEscHtml(t.usage7d)}</div>
-          <div class="stat-value">${valueHtml}${!isUsd ? "" : ` · ${llmUsageEscHtml(a.request_count != null ? a.request_count : "–")} ${llmUsageEscHtml(t.requests)}`}</div>
-        </div>${modelsHtml}`;
-    }
-
-    const planBadge = hasLegacy ? t.planLegacy : t.planCredits;
 
     return `
       <div class="tile">
@@ -365,75 +350,227 @@ class LlmUsageCard extends HTMLElement {
           <div class="tile-title"><ha-icon icon="mdi:robot-outline"></ha-icon><span>${llmUsageEscHtml("Ollama")}</span></div>
           <div class="badge">${llmUsageEscHtml(planBadge)}</div>
         </div>
-        ${tile.error ? this._errorBanner(t, tile.error) : ""}
+        ${s.error ? this._errorBanner(T, s.error) : ""}
         ${rings ? `<div class="ring-row">${rings}</div>` : ""}
         ${creditsBlock}
         ${statsBlock}
       </div>`;
   }
 
-  _nanogptTile(tile, t) {
-    const weekly = tile.nanogpt_weekly;
-    const daily = tile.nanogpt_daily;
-    const subscription = tile.nanogpt_subscription;
-
+  _nanogptStructure(T, s) {
     let rings = "";
-    if (weekly && weekly.state !== "unavailable") {
-      const a = weekly.attributes || {};
-      const pct = this._num(a.percent_used);
-      const limit = this._num(a.limit);
-      const used = this._num(weekly.state);
-      const cd = llmUsageCountdown(a.reset_at, t);
-      const degraded = !!a.degraded;
+    if (s.ngWeek) {
       rings += `
         <div class="ring-block">
-          ${this._ring(pct, pct != null ? Math.round(pct) + "%" : null, t.weekly)}
-          <div class="ring-meta">
-            ${used != null ? `${llmUsageFmtTokens(used)} / ${llmUsageEscHtml(limit != null ? llmUsageFmtTokens(limit) : "∞")} ${llmUsageEscHtml(t.tokens)}` : ""}
-          </div>
-          ${cd ? `<div class="ring-meta">${llmUsageEscHtml(t.resetIn)} <b>${llmUsageEscHtml(cd)}</b></div>` : ""}
-          ${degraded ? `<div class="banner banner-warn"><ha-icon icon="mdi:speedometer-slow"></ha-icon><span>${llmUsageEscHtml(t.degraded)}</span></div>` : ""}
+          ${this._ringShell("n-week", T.weekly)}
+          <div class="ring-meta" data-ref="n-week-quote"></div>
+          <div class="ring-meta" data-ref="n-week-meta"></div>
+          ${s.degraded ? `<div class="banner banner-warn"><ha-icon icon="mdi:speedometer-slow"></ha-icon><span>${llmUsageEscHtml(T.degraded)}</span></div>` : ""}
         </div>`;
     }
-    if (daily && daily.state !== "unavailable") {
-      const a = daily.attributes || {};
-      const pct = this._num(a.percent_used);
-      const cd = llmUsageCountdown(a.reset_at, t);
+    if (s.ngDaily) {
       rings += `
         <div class="ring-block">
-          ${this._ring(pct, pct != null ? Math.round(pct) + "%" : null, t.daily)}
-          <div class="ring-meta">${llmUsageEscHtml(t.resetIn)} <b>${llmUsageEscHtml(cd || "–")}</b></div>
+          ${this._ringShell("n-day", T.daily)}
+          <div class="ring-meta" data-ref="n-day-meta"></div>
         </div>`;
     }
 
-    let subBadge = "";
-    let footHtml = "";
-    if (subscription && subscription.state) {
-      const a = subscription.attributes || {};
-      const active = !!a.active;
-      const stateLabel = active ? t.active : t.inactive;
-      const period = a.period_end ? llmUsageCountdown(a.period_end, t) : null;
-      subBadge = `<div class="badge ${active ? "badge-ok" : "badge-off"}">${llmUsageEscHtml(stateLabel)}</div>`;
-      footHtml = period
-        ? `${llmUsageEscHtml(t.periodUntil)}: <b>${llmUsageEscHtml(period)}</b>`
-        : "";
-    }
+    const badges = s.sub
+      ? `<div class="tile-badges"><div class="badge" data-ref="n-sub-badge"></div></div>`
+      : "";
 
     return `
       <div class="tile">
         <div class="tile-head">
           <div class="tile-title"><ha-icon icon="mdi:atom"></ha-icon><span>${llmUsageEscHtml("NanoGPT")}</span></div>
-          <div class="tile-badges">${subBadge}</div>
+          ${badges}
         </div>
-        ${tile.error ? this._errorBanner(t, tile.error) : ""}
+        ${s.error ? this._errorBanner(T, s.error) : ""}
         ${rings ? `<div class="ring-row ring-row-center">${rings}</div>` : ""}
-        ${footHtml ? `<div class="tile-foot">${footHtml}</div>` : ""}
+        <div class="tile-foot" data-ref="n-sub-foot" hidden></div>
       </div>`;
   }
 
+  _buildBody(T, s) {
+    let body = "";
+    if (!s.hasOllama && !s.hasNanogpt) {
+      body = `
+        <div class="tile tile-empty">
+          <ha-icon icon="mdi:chart-donut" class="empty-icon"></ha-icon>
+          <div class="empty-text">${llmUsageEscHtml(T.noEntities)}</div>
+          <div class="empty-hint">${llmUsageEscHtml(T.noEntitiesHint)}</div>
+        </div>`;
+    } else {
+      let tiles = "";
+      if (s.hasOllama) tiles += this._ollamaStructure(T, s);
+      if (s.hasNanogpt) tiles += this._nanogptStructure(T, s);
+      body = `<div class="grid">${tiles}</div>`;
+    }
+    this._dom.content.innerHTML = `
+          <div class="header">
+            <h1 class="title">${llmUsageEscHtml(s.title)}</h1>
+          </div>
+          ${body}`;
+    // Capture every value-carrying element once — later renders only write.
+    const refs = {};
+    this.shadowRoot.querySelectorAll("[data-ref]").forEach((el) => {
+      refs[el.getAttribute("data-ref")] = el;
+      el.__lastTxt = undefined;
+      el.__lastHtml = undefined;
+      el.__lastRing = undefined;
+      el.removeAttribute("data-ref");
+    });
+    this._refs = refs;
+  }
+
+  // ---------------------------------------------------------------------
+  // Value updates — run on every render, but only touch changed values.
+  // ---------------------------------------------------------------------
+  _sparklineHtml(buckets, colorVar) {
+    if (!buckets || !buckets.length) return "";
+    const values = buckets.map((b) => this._num(b.requests != null ? b.requests : b.usd));
+    const max = Math.max.apply(null, values);
+    return buckets.map((b, i) => {
+      const v = values[i] == null ? 0 : values[i];
+      const h = max > 0 ? Math.round((v / max) * 100) : 0;
+      return `<div class="spark-bar" title="${llmUsageEscAttr(b.from || "")}: ${llmUsageEscAttr(v)}" style="height:${Math.max(h, 2)}%;"></div>`;
+    }).join("");
+  }
+
+  _applyValues(T, ollama, nanogpt, s) {
+    // ---- Ollama: session + weekly rings ----
+    if (s.sess) {
+      const session = ollama.ollama_session;
+      const a = session.attributes || {};
+      const p = this._num(session.state);
+      this._setRing("o-sess-ring", p);
+      this._txt("o-sess-val", p != null ? p + "%" : "–");
+      const cd = llmUsageCountdown(a.resets_at, T);
+      this._html("o-sess-meta", cd ? `${llmUsageEscHtml(T.resetIn)} <b>${llmUsageEscHtml(cd)}</b>` : "");
+    }
+    if (s.week) {
+      const weekly = ollama.ollama_weekly;
+      const a = weekly.attributes || {};
+      const p = this._num(weekly.state);
+      this._setRing("o-week-ring", p);
+      this._txt("o-week-val", p != null ? p + "%" : "–");
+      const cd = llmUsageCountdown(a.resets_at, T);
+      this._html("o-week-meta", cd ? `${llmUsageEscHtml(T.resetIn)} <b>${llmUsageEscHtml(cd)}</b>` : "");
+    }
+
+    // ---- Ollama: credits block (credit plans) ----
+    if (s.cred) {
+      const credits = ollama.ollama_credits;
+      const a = credits.attributes || {};
+      const bal = this._num(credits.state);
+      const allowance = this._num(a.allowance_usd);
+      const balHtml = llmUsageEscHtml(llmUsageFmtUsd(bal)) +
+        (allowance ? ` <small>/ ${llmUsageEscHtml(llmUsageFmtUsd(allowance))}</small>` : "");
+      this._html("o-cred-val", balHtml);
+      const pct = allowance && bal != null && allowance > 0
+        ? Math.max(0, Math.min(100, (1 - bal / allowance) * 100)) : null;
+      const bar = this._refs && this._refs["o-cred-bar"];
+      if (bar) {
+        const width = pct == null ? 0 : pct;
+        const color = llmUsageRingColor(pct, this._config.amber_threshold || 50, this._config.red_threshold || 80);
+        const barSig = width + "|" + color;
+        if (bar.__lastHtml !== barSig) {
+          bar.__lastHtml = barSig;
+          bar.style.setProperty("width", width + "%");
+          bar.style.setProperty("background", color);
+        }
+      }
+      const period = llmUsageCountdown(a.period_until, T);
+      this._visible("o-cred-period", !!a.period_until);
+      this._html("o-cred-period", `${llmUsageEscHtml(T.periodUntil)}: <b>${llmUsageEscHtml(period || "–")}</b>`);
+    }
+
+    // ---- Ollama: purchased balance (hidden when absent) ----
+    const purchased = llmUsagePurchasedBalance(ollama.ollama_credits, ollama.ollama_weekly);
+    this._visible("o-purchased-row", purchased != null);
+    if (purchased != null) this._txt("o-purchased-val", llmUsageFmtUsd(purchased));
+
+    // ---- Ollama: requests 24h + sparkline ----
+    if (s.reqs) {
+      const requests = ollama.ollama_requests_24h;
+      const a = requests.attributes || {};
+      const usdSuffix = a.usage_usd != null ? " · " + llmUsageEscHtml(llmUsageFmtUsd(a.usage_usd)) : "";
+      this._html("o-req-val", `${llmUsageEscHtml(requests.state)} ${llmUsageEscHtml(T.requests)}${usdSuffix}`);
+      const buckets = Array.isArray(a.buckets) ? a.buckets : [];
+      const spark = this._refs && this._refs["o-spark"];
+      if (spark) {
+        const barsSig = JSON.stringify(buckets);
+        if (spark.__lastHtml !== barsSig) {
+          spark.__lastHtml = barsSig;
+          spark.innerHTML = this._sparklineHtml(buckets, "var(--llm-spark-1)");
+        }
+      }
+    }
+
+    // ---- Ollama: usage 7d + top models ----
+    if (s.usg7) {
+      const usage7d = ollama.ollama_usage_7d;
+      const a = usage7d.attributes || {};
+      const isUsd = a.unit_of_measurement === "USD";
+      const valueHtml = isUsd
+        ? llmUsageEscHtml(llmUsageFmtUsd(usage7d.state))
+        : llmUsageEscHtml(usage7d.state) + " " + llmUsageEscHtml(T.requests);
+      const usdExtra = isUsd
+        ? ` · ${llmUsageEscHtml(a.request_count != null ? a.request_count : "–")} ${llmUsageEscHtml(T.requests)}` : "";
+      this._html("o-usg7-val", valueHtml + usdExtra);
+      const models = Array.isArray(a.top_models) ? a.top_models : [];
+      const modelsHtml = models.length
+        ? `${llmUsageEscHtml(T.topModels)}: ` + models.slice(0, 3).map((m) => llmUsageEscHtml(m.model || "?")).join(" · ")
+        : "";
+      this._visible("o-usg7-models", !!modelsHtml);
+      this._html("o-usg7-models", modelsHtml);
+    }
+
+    // ---- NanoGPT: weekly + daily rings ----
+    if (s.ngWeek) {
+      const weekly = nanogpt.nanogpt_weekly;
+      const a = weekly.attributes || {};
+      const pct = this._num(a.percent_used);
+      const limit = this._num(a.limit);
+      const used = this._num(weekly.state);
+      this._setRing("n-week-ring", pct);
+      this._txt("n-week-val", pct != null ? Math.round(pct) + "%" : "–");
+      const quoteHtml = used != null
+        ? `${llmUsageFmtTokens(used)} / ${llmUsageEscHtml(limit != null ? llmUsageFmtTokens(limit) : "∞")} ${llmUsageEscHtml(T.tokens)}`
+        : "";
+      this._html("n-week-quote", quoteHtml);
+      const cd = llmUsageCountdown(a.reset_at, T);
+      this._html("n-week-meta", cd ? `${llmUsageEscHtml(T.resetIn)} <b>${llmUsageEscHtml(cd)}</b>` : "");
+    }
+    if (s.ngDaily) {
+      const daily = nanogpt.nanogpt_daily;
+      const a = daily.attributes || {};
+      const pct = this._num(a.percent_used);
+      this._setRing("n-day-ring", pct);
+      this._txt("n-day-val", pct != null ? Math.round(pct) + "%" : "–");
+      const cd = llmUsageCountdown(a.reset_at, T);
+      this._html("n-day-meta", `${llmUsageEscHtml(T.resetIn)} <b>${llmUsageEscHtml(cd || "–")}</b>`);
+    }
+
+    // ---- NanoGPT: subscription badge + period foot ----
+    if (s.sub) {
+      const subscription = nanogpt.nanogpt_subscription;
+      const a = subscription.attributes || {};
+      const active = !!a.active;
+      const badge = this._refs && this._refs["n-sub-badge"];
+      if (badge) {
+        const cls = active ? "badge badge-ok" : "badge badge-off";
+        if (badge.className !== cls) badge.className = cls;
+        this._txt("n-sub-badge", active ? T.active : T.inactive);
+      }
+      const period = a.period_end ? llmUsageCountdown(a.period_end, T) : null;
+      this._visible("n-sub-foot", !!period);
+      this._html("n-sub-foot", period ? `${llmUsageEscHtml(T.periodUntil)}: <b>${llmUsageEscHtml(period)}</b>` : "");
+    }
+  }
+
   _render() {
-    const t = this._t && this._hass ? this._t({}) : null;
-    // i18n shortcut: build the full table via _t for every key we use
     const lang = this._hass && this._hass.locale && this._hass.locale.language
       ? String(this._hass.locale.language).slice(0, 2).toLowerCase() : "en";
     const T = LLM_USAGE_I18N[lang] || LLM_USAGE_I18N.en;
@@ -473,25 +610,24 @@ class LlmUsageCard extends HTMLElement {
     const ollamaError = providerError("ollama");
     const nanogptError = providerError("nanogpt");
 
-    const hasOllama = Object.keys(ollama).length > 0;
-    const hasNanogpt = Object.keys(nanogpt).length > 0;
-
-    const title = cfg.title != null ? String(cfg.title) : T.title;
-
-    let body = "";
-    if (!hasOllama && !hasNanogpt) {
-      body = `
-        <div class="tile tile-empty">
-          <ha-icon icon="mdi:chart-donut" class="empty-icon"></ha-icon>
-          <div class="empty-text">${llmUsageEscHtml(T.noEntities)}</div>
-          <div class="empty-hint">${llmUsageEscHtml(T.noEntitiesHint)}</div>
-        </div>`;
-    } else {
-      let tiles = "";
-      if (hasOllama) tiles += this._ollamaTile(Object.assign({ error: ollamaError }, ollama), T);
-      if (hasNanogpt) tiles += this._nanogptTile(Object.assign({ error: nanogptError }, nanogpt), T);
-      body = `<div class="grid">${tiles}</div>`;
-    }
+    const avail = (st) => !!(st && st.state !== "unavailable");
+    const s = {
+      title: cfg.title != null ? String(cfg.title) : T.title,
+      hasOllama: Object.keys(ollama).length > 0,
+      hasNanogpt: Object.keys(nanogpt).length > 0,
+      error: ollamaError,
+      ngError: nanogptError,
+      sess: avail(ollama.ollama_session),
+      week: avail(ollama.ollama_weekly),
+      cred: avail(ollama.ollama_credits),
+      reqs: avail(ollama.ollama_requests_24h),
+      usg7: avail(ollama.ollama_usage_7d),
+      ngWeek: avail(nanogpt.nanogpt_weekly),
+      ngDaily: avail(nanogpt.nanogpt_daily),
+      sub: avail(nanogpt.nanogpt_subscription),
+    };
+    s.hasLegacy = s.sess || s.week;
+    s.degraded = !!(s.ngWeek && nanogpt.nanogpt_weekly.attributes && nanogpt.nanogpt_weekly.attributes.degraded);
 
     // Build the skeleton ONCE: the aurora background (with its llm-drift
     // animation) survives every re-render — state updates, config edits and
@@ -508,12 +644,25 @@ class LlmUsageCard extends HTMLElement {
         content: this.shadowRoot.querySelector(".card-content"),
       };
     }
-    this._dom.content.className = `card-content${llmUsageIsLight(this._hass) ? " light" : ""}`;
-    this._dom.content.innerHTML = `
-          <div class="header">
-            <h1 class="title">${llmUsageEscHtml(title)}</h1>
-          </div>
-          ${body}`;
+
+    const lightClass = "card-content" + (llmUsageIsLight(this._hass) ? " light" : "");
+    if (this._dom.content.className !== lightClass) {
+      this._dom.content.className = lightClass;
+    }
+
+    // Structural signature: tiles present, blocks visible, banners, title.
+    // ONLY a signature change rebuilds the skeleton — every regular update
+    // writes values into the persistent tiles instead (hover-safe).
+    const sig = JSON.stringify([
+      s.title, s.hasOllama, s.hasNanogpt, s.error, s.ngError,
+      s.sess, s.week, s.cred, s.reqs, s.usg7,
+      s.ngWeek, s.ngDaily, s.degraded, s.sub, lang,
+    ]);
+    if (sig !== this._sig) {
+      this._buildBody(T, s);
+      this._sig = sig;
+    }
+    this._applyValues(T, ollama, nanogpt, s);
   }
 
   _styles() {
@@ -532,7 +681,7 @@ class LlmUsageCard extends HTMLElement {
 
       .aurora { position: relative; }
       .aurora-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-      .blob { position: absolute; border-radius: 50%; filter: blur(48px); opacity: .45; animation: llm-drift 22s ease-in-out infinite alternate; }
+      .blob { position: absolute; border-radius: 50%; filter: blur(48px); opacity: .45; will-change: transform; animation: llm-drift 22s ease-in-out infinite alternate; }
       .blob-1 { width: clamp(120px, 50cqw, 240px); height: clamp(120px, 50cqw, 240px); background: #6366f1; top: -60px; left: -40px; }
       .blob-2 { width: clamp(130px, 54cqw, 260px); height: clamp(130px, 54cqw, 260px); background: #06b6d4; bottom: -80px; right: -60px; animation-delay: -7s; }
       .blob-3 { width: clamp(100px, 42cqw, 200px); height: clamp(100px, 42cqw, 200px); background: #a855f7; top: 30%; right: 25%; animation-delay: -14s; }
@@ -561,7 +710,7 @@ class LlmUsageCard extends HTMLElement {
         box-shadow: 0 8px 24px rgba(0,0,0,.18);
         display: flex; flex-direction: column; gap: 10px;
       }
-      :host([dark]) .tile, ha-card .tile { transition: border-color .2s ease, box-shadow .2s ease; }
+      .tile { transition: border-color .2s ease, box-shadow .2s ease; }
       .tile:hover { border-color: rgba(255,255,255,.34); box-shadow: 0 10px 28px rgba(0,0,0,.26); }
 
       .tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

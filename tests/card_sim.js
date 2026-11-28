@@ -213,6 +213,26 @@ test("structure: sizes are container-responsive (no fixed clipping)", () => {
   assertTrue(!src.includes("width: 104px; height: 104px"), "no fixed ring size left");
 });
 
+// ------------------------------ v1.0.6: stable tiles (hover-safe updates) --
+test("structure: tiles persist across renders (signature guard + value refs)", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "custom_components", "llm_usage_monitor", "llm-usage-card.js"), "utf8");
+  assertTrue(src.includes("this._sig"), "structural signature guard present");
+  assertTrue(src.includes("_buildBody"), "structure builder separated from values");
+  assertTrue(src.includes("_applyValues"), "value applier separated from structure");
+  assertTrue(src.includes("__lastTxt"), "dirty guard for text values");
+  assertTrue(src.includes("__lastHtml"), "dirty guard for html values");
+  assertTrue(src.includes('data-ref="${refBase}-ring"'), "rings are ref-addressed via the shell");
+  assertTrue(src.includes('_ringShell("o-sess", T.session)'), "ollama session ring built via ref shell");
+  assertTrue(src.includes('_ringShell("n-week", T.weekly)'), "nanogpt weekly ring built via ref shell");
+});
+
+test("structure: refs are captured once and cleaned up after build", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "custom_components", "llm_usage_monitor", "llm-usage-card.js"), "utf8");
+  assertTrue(src.includes('querySelectorAll("[data-ref]")'), "refs captured after structure build");
+  assertTrue(src.includes('removeAttribute("data-ref")'), "ref attributes cleaned after capture");
+  assertTrue(!src.includes("content.innerHTML = `\n          <div class=\"header\">` + body"), "no full innerHTML rebuild on value path");
+});
+
 // -------------------------------------------------------------------- report --
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);
