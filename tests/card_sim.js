@@ -127,8 +127,9 @@ test("format: tokens scaling k/M/B", () => {
   assertEq(logic.llmUsageFmtTokens("abc"), "–", "garbage -> dash");
 });
 
-test("format: usd", () => {
-  assertEq(logic.llmUsageFmtUsd(0.01718), "$0.0172", "small value 4dp");
+test("format: usd — currency standard, always two decimals", () => {
+  assertEq(logic.llmUsageFmtUsd(6.421), "$6.42", "sub-ten balances round to 2dp (old 4dp rule retired)");
+  assertEq(logic.llmUsageFmtUsd(0.01718), "$0.02", "tiny values round to cents");
   assertEq(logic.llmUsageFmtUsd(72.5), "$72.50", "large value 2dp");
   assertEq(logic.llmUsageFmtUsd(undefined), "–", "undefined -> dash");
 });

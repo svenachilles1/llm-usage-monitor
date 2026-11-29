@@ -246,6 +246,9 @@ class OllamaCreditsBalanceSensor(LlmUsageSensorEntity):
     # monetary device class demands state_class None or "total" — HA rejects
     # "measurement" for monetary entities and skips long-term statistics.
     _attr_state_class = SensorStateClass.TOTAL
+    # Render as a currency: the raw Ollama balance carries sub-cent digits
+    # (usage bookings in fractional cents) — the UI shows two decimals.
+    _attr_suggested_display_precision = 2
 
     @property
     def name(self) -> str:

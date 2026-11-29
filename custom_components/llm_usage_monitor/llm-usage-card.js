@@ -19,7 +19,7 @@
  * destroyed the tile under the pointer and pulsed its border/shadow).
  */
 
-const LLM_USAGE_VERSION = "1.0.10";
+const LLM_USAGE_VERSION = "1.0.11";
 
 const LLM_USAGE_I18N = {
   de: {
@@ -141,7 +141,10 @@ function llmUsageFmtTokens(value) {
 function llmUsageFmtUsd(value) {
   const n = Number(value);
   if (!isFinite(n)) return "–";
-  return "$" + n.toFixed(n < 10 ? 4 : 2);
+  // Currency standard: always two decimals — the historical "show four under
+  // $10" rule surfaced as soon as the balance dropped below ten dollars and
+  // reads like a rendering bug rather than extra precision.
+  return "$" + n.toFixed(2);
 }
 
 function llmUsageRingColor(percent, amberAt, redAt) {

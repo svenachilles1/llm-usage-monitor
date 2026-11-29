@@ -113,6 +113,8 @@ def test_credits_sensor_legacy_uses_purchased_balance():
     assert sensor.extra_state_attributes["purchased_balance_usd"] == 20.0
     # monetary device class demands state_class total — HA rejects measurement
     assert sensor._attr_state_class is sensor_mod.SensorStateClass.TOTAL
+    # currency rendering: two decimals in the UI (raw balance has sub-cent digits)
+    assert sensor._attr_suggested_display_precision == 2
 
 
 def test_credits_sensor_credit_plan_uses_included_balance():
