@@ -52,7 +52,9 @@ from custom_components.llm_usage_monitor.const import (  # noqa: E402
     DATA_BALANCE,
     DATA_ERROR,
     DATA_PLAN,
+    DATA_USAGE_7D,
     KIND_OLLAMA_CREDITS,
+    KIND_OLLAMA_USAGE_7D,
     PLAN_CREDITS,
     PLAN_LEGACY,
     PROVIDER_OLLAMA,
@@ -79,6 +81,15 @@ def _credits_sensor(provider_data: dict) -> sensor_mod.OllamaCreditsBalanceSenso
     )
 
 
+def _usage7d_sensor(provider_data: dict) -> sensor_mod.OllamaUsage7dSensor:
+    return sensor_mod.OllamaUsage7dSensor(
+        _FakeCoordinator(provider_data),
+        provider=PROVIDER_OLLAMA,
+        kind=KIND_OLLAMA_USAGE_7D,
+        suggested_object_id="usage_7d",
+    )
+
+
 def test_credits_sensor_legacy_uses_purchased_balance():
     """Legacy keys carry no included.balance_usd — the sensor surfaces the
     purchased balance from the same balance response instead of staying
@@ -100,6 +111,8 @@ def test_credits_sensor_legacy_uses_purchased_balance():
     assert sensor.available is True
     assert sensor.extra_state_attributes["balance_source"] == "purchased_balance"
     assert sensor.extra_state_attributes["purchased_balance_usd"] == 20.0
+    # monetary device class demands state_class total — HA rejects measurement
+    assert sensor._attr_state_class is sensor_mod.SensorStateClass.TOTAL
 
 
 def test_credits_sensor_credit_plan_uses_included_balance():
@@ -162,3 +175,29 @@ def test_credits_sensor_unavailable_without_any_balance():
     assert sensor.native_value is None
     assert sensor.available is False
     assert sensor.extra_state_attributes["balance_source"] is None
+
+
+def test_usage7d_usd_path_uses_total_state_class():
+    """Credit-metered plans: USD usage must pair monetary with state_class
+    total — HA rejects measurement+monetary and skips statistics."""
+    sensor = _usage7d_sensor(
+        {
+            DATA_USAGE_7D: {"totals": {"usage_usd": 3.42, "request_count": 120}},
+            DATA_ERROR: None,
+        }
+    )
+    assert sensor.native_value == 3.42
+    assert sensor.device_class is sensor_mod.SensorDeviceClass.MONETARY
+    assert sensor.state_class is sensor_mod.SensorStateClass.TOTAL
+
+
+def test_usage7d_requests_path_keeps_measurement_state_class():
+    sensor = _usage7d_sensor(
+        {
+            DATA_USAGE_7D: {"totals": {"usage_usd": None, "request_count": 1240}},
+            DATA_ERROR: None,
+        }
+    )
+    assert sensor.native_value == 1240
+    assert sensor.device_class is None
+    assert sensor.state_class is sensor_mod.SensorStateClass.MEASUREMENT

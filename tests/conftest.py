@@ -153,7 +153,13 @@ if "homeassistant" not in sys.modules:  # pragma: no cover
     sensor_mod.SensorEntity = _SubscriptableType("SensorEntity", (), {})
     sensor_mod.SensorDeviceClass = type("SensorDeviceClass", (), {"MONETARY": "monetary"})
     sensor_mod.SensorStateClass = type(
-        "SensorStateClass", (), {"MEASUREMENT": "measurement", "TOTAL_INCREASING": "total_increasing"}
+        "SensorStateClass",
+        (),
+        {
+            "MEASUREMENT": "measurement",
+            "TOTAL": "total",
+            "TOTAL_INCREASING": "total_increasing",
+        },
     )
 
     _ensure_module("homeassistant.data_entry_flow").FlowResult = object

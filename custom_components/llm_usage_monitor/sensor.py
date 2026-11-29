@@ -243,7 +243,9 @@ class OllamaCreditsBalanceSensor(LlmUsageSensorEntity):
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_icon = "mdi:cash"
     _attr_native_unit_of_measurement = "USD"
-    _attr_state_class = SensorStateClass.MEASUREMENT
+    # monetary device class demands state_class None or "total" — HA rejects
+    # "measurement" for monetary entities and skips long-term statistics.
+    _attr_state_class = SensorStateClass.TOTAL
 
     @property
     def name(self) -> str:
@@ -357,6 +359,12 @@ class OllamaUsage7dSensor(LlmUsageSensorEntity):
     @property
     def icon(self) -> str:
         return "mdi:currency-usd" if self._is_usd else "mdi:counter"
+
+    @property
+    def state_class(self) -> SensorStateClass:
+        # monetary entities must not use "measurement" — HA rejects the
+        # combination and would skip long-term statistics for the USD path.
+        return SensorStateClass.TOTAL if self._is_usd else SensorStateClass.MEASUREMENT
 
     @property
     def native_value(self) -> float | int | None:
