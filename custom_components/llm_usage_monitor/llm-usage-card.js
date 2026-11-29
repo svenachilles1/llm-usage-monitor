@@ -19,7 +19,7 @@
  * destroyed the tile under the pointer and pulsed its border/shadow).
  */
 
-const LLM_USAGE_VERSION = "1.0.9";
+const LLM_USAGE_VERSION = "1.0.10";
 
 const LLM_USAGE_I18N = {
   de: {
@@ -274,8 +274,13 @@ class LlmUsageCard extends HTMLElement {
   _visible(refName, visible) {
     const el = this._refs && this._refs[refName];
     if (!el) return;
-    const want = visible ? "" : "hidden";
-    if (el.getAttribute("hidden") !== want) el.setAttribute("hidden", want);
+    // hidden is a BOOLEAN attribute — hidden="" still hides the element.
+    // Remove the attribute to show, set it to hide.
+    if (visible) {
+      el.removeAttribute("hidden");
+    } else {
+      el.setAttribute("hidden", "hidden");
+    }
   }
 
   _setRing(refName, percent) {
@@ -776,6 +781,7 @@ class LlmUsageCard extends HTMLElement {
       .bar { height: 10px; border-radius: 999px; background: rgba(255,255,255,.12); overflow: hidden; }
       .bar-fill { height: 100%; border-radius: 999px; transition: width .4s ease; }
 
+      [hidden] { display: none !important; }
       .stat-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .85em; }
       .stat-label { opacity: .8; }
       .stat-value { font-weight: 700; text-align: right; }
