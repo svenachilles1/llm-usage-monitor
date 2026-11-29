@@ -19,7 +19,7 @@
  * destroyed the tile under the pointer and pulsed its border/shadow).
  */
 
-const LLM_USAGE_VERSION = "1.0.7";
+const LLM_USAGE_VERSION = "1.0.8";
 
 const LLM_USAGE_I18N = {
   de: {
@@ -634,6 +634,11 @@ class LlmUsageCard extends HTMLElement {
     const nanogptError = providerError("nanogpt");
 
     const avail = (st) => !!(st && st.state !== "unavailable");
+    // Legacy plans surface their purchased balance on the credits sensor
+    // (no allowance, no period) — the credits progress block stays a
+    // credit-plan feature; legacy shows the purchased-balance stat row.
+    const creditsPlan = avail(ollama.ollama_credits) &&
+      ((ollama.ollama_credits.attributes || {}).balance_source !== "purchased_balance");
     const s = {
       title: cfg.title != null ? String(cfg.title) : T.title,
       hasOllama: Object.keys(ollama).length > 0,
@@ -642,7 +647,7 @@ class LlmUsageCard extends HTMLElement {
       ngError: nanogptError,
       sess: avail(ollama.ollama_session),
       week: avail(ollama.ollama_weekly),
-      cred: avail(ollama.ollama_credits),
+      cred: creditsPlan,
       reqs: avail(ollama.ollama_requests_24h),
       usg7: avail(ollama.ollama_usage_7d),
       ngWeek: avail(nanogpt.nanogpt_weekly),

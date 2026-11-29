@@ -44,3 +44,121 @@ def test_percent_from_quota():
     assert sensor_mod._percent_from_quota(100, 0) is None
     assert sensor_mod._percent_from_quota(None, 100) is None
     assert sensor_mod._percent_from_quota("garbage", 100) is None
+
+
+# --- credits balance sensor: available on both plan types (v1.0.8) --------
+
+from custom_components.llm_usage_monitor.const import (  # noqa: E402
+    DATA_BALANCE,
+    DATA_ERROR,
+    DATA_PLAN,
+    KIND_OLLAMA_CREDITS,
+    PLAN_CREDITS,
+    PLAN_LEGACY,
+    PROVIDER_OLLAMA,
+)
+
+
+class _FakeEntry:
+    unique_id = "entry_test"
+
+
+class _FakeCoordinator:
+    entry = _FakeEntry()
+
+    def __init__(self, provider_data: dict) -> None:
+        self.data = {PROVIDER_OLLAMA: provider_data}
+
+
+def _credits_sensor(provider_data: dict) -> sensor_mod.OllamaCreditsBalanceSensor:
+    return sensor_mod.OllamaCreditsBalanceSensor(
+        _FakeCoordinator(provider_data),
+        provider=PROVIDER_OLLAMA,
+        kind=KIND_OLLAMA_CREDITS,
+        suggested_object_id="credits_balance",
+    )
+
+
+def test_credits_sensor_legacy_uses_purchased_balance():
+    """Legacy keys carry no included.balance_usd — the sensor surfaces the
+    purchased balance from the same balance response instead of staying
+    unavailable forever (community backlog point, v1.0.8)."""
+    sensor = _credits_sensor(
+        {
+            DATA_PLAN: PLAN_LEGACY,
+            DATA_BALANCE: {
+                "included": {
+                    "session": {"remaining_percent": 77},
+                    "weekly": {"remaining_percent": 0},
+                },
+                "purchased": {"balance_usd": 20.0},
+            },
+            DATA_ERROR: None,
+        }
+    )
+    assert sensor.native_value == 20.0
+    assert sensor.available is True
+    assert sensor.extra_state_attributes["balance_source"] == "purchased_balance"
+    assert sensor.extra_state_attributes["purchased_balance_usd"] == 20.0
+
+
+def test_credits_sensor_credit_plan_uses_included_balance():
+    sensor = _credits_sensor(
+        {
+            DATA_PLAN: PLAN_CREDITS,
+            DATA_BALANCE: {
+                "included": {"balance_usd": 12.5, "allowance_usd": 15.0},
+                "purchased": {"balance_usd": 0.0},
+            },
+            DATA_ERROR: None,
+        }
+    )
+    assert sensor.native_value == 12.5
+    assert sensor.available is True
+    attrs = sensor.extra_state_attributes
+    assert attrs["balance_source"] == "included_balance"
+    assert attrs["percent_used"] == 16.7
+    assert attrs["purchased_balance_usd"] == 0.0
+
+
+def test_credits_sensor_falls_back_to_purchased_when_included_missing():
+    """Robustness: a credits-plan response without a usable included balance
+    still yields the purchased balance rather than unavailable."""
+    sensor = _credits_sensor(
+        {
+            DATA_PLAN: PLAN_CREDITS,
+            DATA_BALANCE: {"included": {}, "purchased": {"balance_usd": 7.25}},
+            DATA_ERROR: None,
+        }
+    )
+    assert sensor.native_value == 7.25
+    assert sensor.extra_state_attributes["balance_source"] == "purchased_balance"
+
+
+def test_credits_sensor_zero_purchased_is_a_real_value():
+    """0 USD is a real balance — v1.0.4 discipline: show it, don't hide it."""
+    sensor = _credits_sensor(
+        {
+            DATA_PLAN: PLAN_LEGACY,
+            DATA_BALANCE: {
+                "included": {"weekly": {"remaining_percent": 0}},
+                "purchased": {"balance_usd": 0.0},
+            },
+            DATA_ERROR: None,
+        }
+    )
+    assert sensor.native_value == 0.0
+    assert sensor.available is True
+
+
+def test_credits_sensor_unavailable_without_any_balance():
+    sensor = _credits_sensor(
+        {
+            DATA_PLAN: PLAN_LEGACY,
+            DATA_BALANCE: {"included": {"weekly": {"remaining_percent": 0}}, "purchased": {}},
+            DATA_ERROR: None,
+        }
+    )
+    assert sensor.native_value is None
+    assert sensor.available is False
+    assert sensor.extra_state_attributes["balance_source"] is None

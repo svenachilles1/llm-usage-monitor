@@ -22,9 +22,16 @@ def _ensure_module(name: str) -> types.ModuleType:
 
 
 class _SubscriptableType(type):
-    """Metaclass so stubbed generic classes accept ``Stub[int]``."""
+    """Metaclass so stubbed generic classes accept ``Stub[int]``.
 
-    def __class_getitem__(cls, item):  # noqa: ANN001
+    __getitem__ is the canonical metaclass subscript route: it binds to the
+    subscripted class itself. (The previous __class_getitem__ variant bound
+    to the metaclass instead, silently putting the metaclass into the MRO of
+    every CoordinatorEntity-derived class — entity instantiation only worked
+    by accident because no test ever instantiated one.)
+    """
+
+    def __getitem__(cls, item):  # noqa: ANN001
         return cls
 
 
@@ -123,7 +130,15 @@ if "homeassistant" not in sys.modules:  # pragma: no cover
 
     uc_mod = _ensure_module("homeassistant.helpers.update_coordinator")
     uc_mod.DataUpdateCoordinator = _SubscriptableType("DataUpdateCoordinator", (), {})
-    uc_mod.CoordinatorEntity = _SubscriptableType("CoordinatorEntity", (), {})
+
+    def _coordinator_entity_init(self, coordinator=None, *args, **kwargs):  # noqa: ANN001
+        # Mirror the real CoordinatorEntity.__init__: keep the coordinator
+        # reference — sensor properties read self.coordinator.data/entry.
+        self.coordinator = coordinator
+
+    uc_mod.CoordinatorEntity = _SubscriptableType(
+        "CoordinatorEntity", (), {"__init__": _coordinator_entity_init}
+    )
     ha_helpers.update_coordinator = uc_mod
 
     _ensure_module("homeassistant.helpers.entity_platform").AddEntitiesCallback = object

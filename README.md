@@ -13,7 +13,7 @@ Monitor your **Ollama** cloud and **NanoGPT** subscription usage limits directly
 
 - **Session limit** ring with used percent and live reset countdown
 - **Weekly limit** ring with used percent and live reset countdown
-- **Purchased balance** (USD) shown directly on the card
+- **Purchased balance** (USD) shown directly on the card, plus a dedicated `sensor.ollama_credits_balance` entity for automations
 
 ### Ollama (credit plans)
 
@@ -95,7 +95,7 @@ Add a manual card to your dashboard and choose **LLM Usage Card** (type: `llm-us
 | --- | --- |
 | `sensor.ollama_session_used` | Session limit used in % (legacy plans) |
 | `sensor.ollama_weekly_used` | Weekly limit used in % (legacy plans) |
-| `sensor.ollama_credits_balance` | Remaining included credits in USD (credit plans) |
+| `sensor.ollama_credits_balance` | Remaining balance in USD — included credits on credit plans, purchased balance on legacy plans (`balance_source` attribute documents the origin) |
 | `sensor.ollama_requests_24h` | Requests in the last 24 hours |
 | `sensor.ollama_usage_7d` | Usage over the last 7 days (USD cost on credit plans, request count on legacy flat-rate plans) |
 | `sensor.nanogpt_weekly_tokens_used` | Weekly input tokens used |

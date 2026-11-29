@@ -13,7 +13,7 @@
 
 - **Session-Limit**-Ring mit genutzten Prozent und live Reset-Countdown
 - **Wochenlimit**-Ring mit genutzten Prozent und live Reset-Countdown
-- **Gekauftes Guthaben** (USD) direkt auf der Karte sichtbar
+- **Gekauftes Guthaben** (USD) direkt auf der Karte sichtbar, plus dedizierte `sensor.ollama_credits_balance`-Entity für Automatisierungen
 
 ### Ollama (Credits-Pläne)
 
@@ -95,7 +95,7 @@ Füge eine manuelle Karte zum Dashboard hinzu und wähle **LLM Usage Card** (Typ
 | --- | --- |
 | `sensor.ollama_session_used` | Session-Limit genutzt in % (Legacy-Pläne) |
 | `sensor.ollama_weekly_used` | Wochenlimit genutzt in % (Legacy-Pläne) |
-| `sensor.ollama_credits_balance` | Verbleibendes Guthaben in USD (Credits-Pläne) |
+| `sensor.ollama_credits_balance` | Verbleibendes Guthaben in USD — inkludierte Credits bei Credits-Plänen, gekauftes Guthaben bei Legacy-Plänen (`balance_source`-Attribut dokumentiert die Herkunft) |
 | `sensor.ollama_requests_24h` | Anfragen der letzten 24 Stunden |
 | `sensor.ollama_usage_7d` | Verbrauch über 7 Tage (USD-Kosten bei Credits-Plänen, Anfrage-Anzahl bei Legacy-Flatrates) |
 | `sensor.nanogpt_weekly_tokens_used` | Wöchentlich genutzte Input-Token |

@@ -240,6 +240,13 @@ test("copies: root and integration card files are identical", () => {
   assertEq(a, b, "both card copies must be byte-identical");
 });
 
+// ------------------------------ v1.0.8: credits block plan-type guard -----
+test("credits block: balance_source guard keeps the allowance bar a credit-plan feature", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "custom_components", "llm_usage_monitor", "llm-usage-card.js"), "utf8");
+  assertTrue(src.includes('balance_source !== "purchased_balance"'), "credits block guarded by balance_source (legacy shows the purchased-balance row instead)");
+  assertTrue(src.includes("cred: creditsPlan,"), "structure signature uses the guarded creditsPlan marker");
+});
+
 test("structure: background tabs skip ticks and catch up on visibility", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "custom_components", "llm_usage_monitor", "llm-usage-card.js"), "utf8");
   const guards = (src.match(/if \(!document\.hidden\)/g) || []).length;

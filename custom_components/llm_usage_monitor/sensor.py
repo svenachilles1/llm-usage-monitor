@@ -53,7 +53,6 @@ from .const import (
     KIND_OLLAMA_WEEKLY,
     MANUFACTURER_NANOGPT,
     MANUFACTURER_OLLAMA,
-    PLAN_CREDITS,
     PLAN_LEGACY,
     PROVIDER_NANOGPT,
     PROVIDER_OLLAMA,
@@ -230,7 +229,16 @@ class OllamaWeeklyUsedSensor(LlmUsageSensorEntity):
 
 
 class OllamaCreditsBalanceSensor(LlmUsageSensorEntity):
-    """Credit plans: remaining included balance, in USD."""
+    """Remaining Ollama balance, in USD — available on both plan types.
+
+    Credit plans report ``included.balance_usd``; legacy flat-rate plans
+    have no credits accounting, but the very same balance response carries
+    the purchased balance — there the sensor surfaces it (the value the
+    card shows as the purchased-balance row), so automations can rely on
+    the entity regardless of plan type. ``balance_source`` documents
+    where the value came from; the card keeps its credits progress block
+    a credit-plan feature (allowance bar + period are credits-only).
+    """
 
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_icon = "mdi:cash"
@@ -241,14 +249,24 @@ class OllamaCreditsBalanceSensor(LlmUsageSensorEntity):
     def name(self) -> str:
         return "Credits Balance"
 
-    @property
-    def native_value(self) -> float | None:
+    def _balance_value(self) -> tuple[float | None, str | None]:
+        """(value, source) — included balance first, purchased fallback."""
         pdata = self._provider_data or {}
-        if pdata.get(DATA_PLAN) != PLAN_CREDITS:
-            return None
         balance = pdata.get(DATA_BALANCE) or {}
         included = balance.get("included") or {}
-        return _num(included.get("balance_usd"))
+        purchased = balance.get("purchased") or {}
+        included_value = _num(included.get("balance_usd"))
+        if included_value is not None:
+            return included_value, "included_balance"
+        purchased_value = _num(purchased.get("balance_usd"))
+        if purchased_value is not None:
+            return purchased_value, "purchased_balance"
+        return None, None
+
+    @property
+    def native_value(self) -> float | None:
+        value, _source = self._balance_value()
+        return value
 
     def _kind_attributes(self) -> dict[str, Any]:
         pdata = self._provider_data or {}
@@ -261,7 +279,9 @@ class OllamaCreditsBalanceSensor(LlmUsageSensorEntity):
         if allowance and current is not None and allowance > 0:
             percent_used = round(max(0.0, min(100.0, (1.0 - current / allowance) * 100.0)), 1)
         period = included.get("period") or {}
+        _value, source = self._balance_value()
         return {
+            "balance_source": source,
             "allowance_usd": allowance,
             "percent_used": percent_used,
             "period_from": _iso(period.get("from")),
