@@ -248,12 +248,13 @@ test("credits block: balance_source guard keeps the allowance bar a credit-plan 
   assertTrue(src.includes("cred: creditsPlan,"), "structure signature uses the guarded creditsPlan marker");
 });
 
-// --------------------- v1.0.10: _visible boolean-attribute discipline ----
-test("visibility: _visible removes/adds the boolean hidden attribute (no hidden=\"\" trap)", () => {
+// --------------------- v1.0.12: boolean-attribute source gate -------------
+test("gate: boolean attributes are never set with an empty string value", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "custom_components", "llm_usage_monitor", "llm-usage-card.js"), "utf8");
-  assertTrue(src.includes('el.removeAttribute("hidden")'), "show removes the attribute — hidden=\"\" still hides (boolean attribute)");
-  assertTrue(src.includes('el.setAttribute("hidden", "hidden")'), "hide sets the attribute explicitly");
-  assertTrue(src.includes("[hidden] { display: none !important; }"), "author CSS (display:flex etc.) can never override hidden");
+  const offenders = src.match(/setAttribute\("(hidden|disabled|checked|readonly|open|selected)",\s*""\)/g) || [];
+  assertTrue(offenders.length === 0, "boolean attributes must be REMOVED to show, never setAttribute(name, \"\") — offenders: " + offenders.join(", "));
+  assertTrue(src.includes('el.removeAttribute("hidden")'), "the show path removes the attribute");
+  assertTrue(src.includes("[hidden] { display: none !important; }"), "CSS lock: author display rules can never override hidden");
 });
 
 test("structure: background tabs skip ticks and catch up on visibility", () => {

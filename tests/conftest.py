@@ -150,7 +150,20 @@ if "homeassistant" not in sys.modules:  # pragma: no cover
     res_mod.ResourceStorageCollection = type("ResourceStorageCollection", (), {})
 
     sensor_mod = _ensure_module("homeassistant.components.sensor")
-    sensor_mod.SensorEntity = _SubscriptableType("SensorEntity", (), {})
+    # SensorEntity-Properties wie im echten HA: _attr_* mit None-Default —
+    # der Kombinations-Gate-Test liest device_class/state_class/unit ueber
+    # diese Properties auch bei Klassen, die sie nicht selbst definieren.
+    sensor_mod.SensorEntity = _SubscriptableType(
+        "SensorEntity",
+        (),
+        {
+            "device_class": property(lambda self: getattr(self, "_attr_device_class", None)),
+            "state_class": property(lambda self: getattr(self, "_attr_state_class", None)),
+            "native_unit_of_measurement": property(
+                lambda self: getattr(self, "_attr_native_unit_of_measurement", None)
+            ),
+        },
+    )
     sensor_mod.SensorDeviceClass = type("SensorDeviceClass", (), {"MONETARY": "monetary"})
     sensor_mod.SensorStateClass = type(
         "SensorStateClass",
