@@ -29,7 +29,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.exception("Failed to set up LLM Usage card resource")
 
     # Apply poll-interval changes from the options flow without a restart.
-    def _options_updated(_entry: ConfigEntry) -> None:
+    # UpdateListenerType contract (HA config_entries): async def listener(hass, entry).
+    async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         coordinator.apply_new_interval()
         coordinator.async_request_refresh()
 
