@@ -40,7 +40,9 @@ class _FakeCoordinator:
     def apply_new_interval(self):
         self.apply_called = True
 
-    def async_request_refresh(self):
+    async def async_request_refresh(self):
+        """Async since HA 2024.7 — a listener that does not await this
+        never executes the body, so refresh_requested stays False."""
         self.refresh_requested = True
 
 

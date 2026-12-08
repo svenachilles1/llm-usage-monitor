@@ -32,7 +32,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # UpdateListenerType contract (HA config_entries): async def listener(hass, entry).
     async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
         coordinator.apply_new_interval()
-        coordinator.async_request_refresh()
+        # async_request_refresh is a coroutine since HA 2024.7 (our minimum) —
+        # calling it without awaiting silently drops the refresh
+        # (RuntimeWarning: coroutine ... was never awaited).
+        await coordinator.async_request_refresh()
 
     entry.async_on_unload(entry.add_update_listener(_options_updated))
 

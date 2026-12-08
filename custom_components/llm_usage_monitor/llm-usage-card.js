@@ -19,7 +19,7 @@
  * destroyed the tile under the pointer and pulsed its border/shadow).
  */
 
-const LLM_USAGE_VERSION = "1.0.13";
+const LLM_USAGE_VERSION = "1.0.14";
 
 const LLM_USAGE_I18N = {
   de: {
